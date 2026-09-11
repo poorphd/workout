@@ -68,6 +68,7 @@ const HELP = [
   "• `/운동 순위` — 이번달 리더보드 (운동 일수)",
   "• `/운동 이름변경 새이름` — 닉네임 변경",
   "• `/운동 목표설정 5` — 주간 목표 일수 설정",
+  "• `/운동 수정 -1` — 마지막 인증을 하루 전으로 (`-2`는 이틀 전)",
   "• `/운동 추첨 [인원수]` — (관리자) 이번달 경품 추첨",
 ].join("\n");
 
@@ -362,7 +363,7 @@ async function handleCommand(params: URLSearchParams): Promise<Response> {
     return ephemeral(HELP);
   }
 
-  if (["취소", "내기록", "이름변경", "목표설정", "추첨"].includes(sub) && !member) {
+  if (["취소", "내기록", "이름변경", "목표설정", "수정", "추첨"].includes(sub) && !member) {
     return ephemeral("먼저 `/운동 인증` 으로 등록해주세요. 🙂");
   }
 
@@ -477,6 +478,24 @@ async function handleCommand(params: URLSearchParams): Promise<Response> {
     if (isNaN(n) || n < 1 || n > 7) return ephemeral("1~7 사이 숫자로 입력해주세요. 예: `/운동 목표설정 5`");
     await supabase.from("members").update({ weekly_goal: n }).eq("slack_user_id", slackUserId);
     return ephemeral(`주간 목표 *${n}일* 설정 완료! 💪`);
+  }
+
+  if (sub === "수정") {
+    // move the member's most recent check-in back by |x| days (x is negative: -1 = 하루 전)
+    const arg = rest[0] ?? "";
+    const delta = parseInt(arg, 10);
+    if (!/^-\d+$/.test(arg) || delta >= 0) return ephemeral("옮길 일수를 음수로 알려주세요. 예: `/운동 수정 -1` (하루 전), `-2` (이틀 전).");
+    if (delta < -30) return ephemeral("최대 30일까지만 옮길 수 있어요.");
+    const { data: last } = await supabase.from("checkins").select("id,checkin_date,workout")
+      .eq("nickname", member!.nickname)
+      .order("checkin_date", { ascending: false }).order("created_at", { ascending: false })
+      .limit(1).maybeSingle();
+    if (!last) return ephemeral("옮길 인증 기록이 없어요.");
+    const from = last.checkin_date as string;
+    const to = addDaysKST(from, delta);
+    await supabase.from("checkins").update({ checkin_date: to }).eq("id", last.id);
+    const what = last.workout ? `마지막 인증(${last.workout})` : "마지막 인증";
+    return ephemeral(`${what}을 *${from} → ${to}* 으로 옮겼어요. ✅`);
   }
 
   return ephemeral(HELP);
