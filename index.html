@@ -171,17 +171,29 @@ function fmtDur(min) {
 }
 const comma = (n) => n.toLocaleString("en-US");
 
-async function sb(path) {
-  const res = await fetch(`${SUPA_URL}/rest/v1/${path}`, {
-    headers: { apikey: SUPA_ANON, Authorization: `Bearer ${SUPA_ANON}` }, cache: "no-cache",
-  });
+async function sb(path, range) {
+  const headers = { apikey: SUPA_ANON, Authorization: `Bearer ${SUPA_ANON}` };
+  if (range) headers.Range = range; // PostgREST caps each page at 1000 rows
+  const res = await fetch(`${SUPA_URL}/rest/v1/${path}`, { headers, cache: "no-cache" });
   if (!res.ok) throw new Error(`supabase ${res.status}`);
   return res.json();
 }
 
+// fetch every row in 1000-size pages (PostgREST returns at most 1000 per request)
+async function sbAll(path) {
+  const PAGE = 1000;
+  const out = [];
+  for (let from = 0; ; from += PAGE) {
+    const chunk = await sb(path, `${from}-${from + PAGE - 1}`);
+    out.push(...chunk);
+    if (chunk.length < PAGE) break;
+  }
+  return out;
+}
+
 async function loadData() {
   const [checkins, members] = await Promise.all([
-    sb("checkins?select=*&order=checkin_date.asc"),
+    sbAll("checkins?select=*&order=checkin_date.asc"),
     sb("members?select=*").catch(() => []),
   ]);
   for (const r of checkins) {
